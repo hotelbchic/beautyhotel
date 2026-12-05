@@ -89,6 +89,19 @@
 
   <hr>
 
+  <!-- 抓指定日期區間（自選，可查整月） -->
+  <label style="font-size:13px;color:#fff;font-weight:700;">📅 抓指定日期區間（可查整月，最多 62 天）</label>
+  <div style="display:flex;align-items:center;gap:6px;margin:8px 0 4px;">
+    <input type="date" id="rangeStart" style="flex:1;">
+    <span style="color:rgba(255,255,255,.6);">→</span>
+    <input type="date" id="rangeEnd" style="flex:1;">
+  </div>
+  <div id="rangeHint" class="hint"></div>
+  <button id="rangeScan" style="background:linear-gradient(135deg,#2980b9,#3498db);margin-top:6px;">📅 抓這區間（彈視窗自動跑）</button>
+  <div id="rangeScanStatus" class="status"></div>
+
+  <hr>
+
   <button id="open-bh" class="secondary">→ 開啟比價表</button>
   <button id="open-gt" class="secondary">→ 開啟 Google Travel</button>
   <button id="clear" class="secondary">🗑 清空已抓資料</button>

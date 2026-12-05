@@ -207,6 +207,43 @@ async function recoverHistory() {
   setStatus(st, `✅ 補推完成！共補 ${ok} 天到雲梯。到比價表看「歷史趨勢／調閱歷史價格」就有 7～9 月了。`, "ok");
 }
 
+// ---- 抓指定日期區間 ----
+function _isoOf(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function rangeDaysCount() {
+  const a = $("rangeStart").value, b = $("rangeEnd").value;
+  if (!a || !b) return null;
+  return Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000) + 1;
+}
+function refreshRangeHint() {
+  const el = $("rangeHint"); const n = rangeDaysCount();
+  if (n === null) { el.textContent = "請選開始與結束日期"; return false; }
+  if (n < 1) { el.textContent = "結束日不能早於開始日"; return false; }
+  if (n > 62) { el.textContent = `${n} 天太多，最多 62 天`; return false; }
+  const mins = Math.ceil(n * 10 * 8 / 60);
+  el.textContent = `共 ${n} 天 × 10 間 ≈ ${n * 10} 次，約 ${mins} 分鐘${n > 20 ? "（較久，放著讓它跑）" : ""}`;
+  return true;
+}
+function initRange() {
+  const today = new Date(), end = new Date(today.getTime() + 13 * 86400000);
+  $("rangeStart").value = _isoOf(today); $("rangeStart").min = _isoOf(today);
+  $("rangeEnd").value = _isoOf(end); $("rangeEnd").min = _isoOf(today);
+  $("rangeStart").onchange = refreshRangeHint;
+  $("rangeEnd").onchange = refreshRangeHint;
+  refreshRangeHint();
+  $("rangeScan").onclick = () => {
+    if (!refreshRangeHint()) { setStatus($("rangeScanStatus"), "⚠️ " + $("rangeHint").textContent, "err"); return; }
+    const startISO = $("rangeStart").value, endISO = $("rangeEnd").value;
+    chrome.runtime.sendMessage({ type: "startRangeScan", startISO, endISO }, (resp) => {
+      if (resp && resp.started) {
+        setStatus($("rangeScanStatus"), `⏳ 開始抓 ${startISO} ~ ${endISO}，會彈出新視窗自動跑，跑完自動關。可關掉此彈窗。`, "info");
+        startAutoPoll();
+      } else {
+        setStatus($("rangeScanStatus"), "⚠️ 已經有工作在跑了，等它跑完再試", "err");
+      }
+    });
+  };
+}
+
 // ---- 一鍵全抓 + 推送 ----
 let autoPollTimer = null;
 function renderAutoStatus(s) {
@@ -299,5 +336,6 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   loadCfgToForm();
+  initRange();
   render();
 });
