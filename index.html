@@ -316,12 +316,26 @@
 <div class="tab-content" id="tab-mlookup">
 <div class="section">
   <div class="update-notice" style="background:#eef4ff;border-color:#3b6fe0;color:#1c47a8;">
-    📆 <strong>調閱某次「14 天日曆」整張表</strong><br>
-    <span style="font-weight:normal;font-size:12px;">每次用擴充「📅 抓區間（更新日曆）」抓完，就會把整張多日表存一份。選一個查詢日期，就能回看那次抓到的完整多日房價表（日曆只存當天最低價）。</span>
+    📆 <strong>調閱某次抓的整張多日表</strong><br>
+    <span style="font-weight:normal;font-size:12px;">選一個區間，就能回看那次抓到的完整多日房價表（日曆只存當天最低價）。要查新的區間，用下面的「送出查詢需求」—— 手機也能用。</span>
   </div>
+
+  <!-- 手機也能用：送出想查的區間，電腦有空會自動抓 -->
+  <div style="background:#fff8ec;border:1px solid #f0c46a;border-radius:12px;padding:12px 14px;margin:14px 0;">
+    <div style="font-weight:700;color:#a86b00;margin-bottom:8px;">📲 查新的區間（手機也能送）</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <input type="date" id="reqStart" style="padding:7px 10px;font-size:14px;border-radius:8px;border:1px solid #ccc;">
+      <span>→</span>
+      <input type="date" id="reqEnd" style="padding:7px 10px;font-size:14px;border-radius:8px;border:1px solid #ccc;">
+      <button onclick="submitScanRequest()" style="padding:8px 16px;font-size:14px;font-weight:700;background:#e94560;color:#fff;border:none;border-radius:8px;cursor:pointer;">送出查詢需求</button>
+    </div>
+    <div id="reqHint" style="font-size:12px;color:#a86b00;margin-top:8px;"></div>
+    <div style="font-size:11px;color:#b08030;margin-top:4px;">💡 送出後，等你那台電腦(開著 Chrome)有空時會自動抓，抓完結果就出現在下面的下拉選單。整月約 40 分鐘，稍後回來看。</div>
+  </div>
+
   <div style="margin:14px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-    <label for="mlookupDate" style="font-weight:700;font-size:14px;">選擇查詢日期：</label>
-    <select id="mlookupDate" onchange="renderMLookup()" style="padding:8px 12px;font-size:14px;border-radius:8px;border:1px solid #ccc;min-width:200px;"></select>
+    <label for="mlookupDate" style="font-weight:700;font-size:14px;">選擇區間：</label>
+    <select id="mlookupDate" onchange="renderMLookup()" style="padding:8px 12px;font-size:14px;border-radius:8px;border:1px solid #ccc;min-width:220px;"></select>
   </div>
   <div id="mlookupMeta" style="font-size:13px;color:#555;margin-bottom:10px;"></div>
   <div class="thirty-table-wrap">
@@ -900,8 +914,36 @@ function renderLookup(){
 // ===== 調閱多日歷史價格（回看某次抓的整張 14 天日曆）=====
 let mlookupLoaded=false;
 let mlookupSnaps={}; // 查詢日 -> 整份日曆快照(含 .days)
+const _lociso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+// 送出查詢需求(手機也能用)：存到雲梯，電腦擴充有空會自動抓
+async function submitScanRequest(){
+  const s=document.getElementById('reqStart').value, e=document.getElementById('reqEnd').value;
+  const hint=document.getElementById('reqHint');
+  if(!s||!e){hint.textContent='請選開始和結束日期';hint.style.color='#c0392b';return;}
+  const n=Math.round((new Date(e)-new Date(s))/86400000)+1;
+  if(n<1){hint.textContent='結束日不能早於開始日';hint.style.color='#c0392b';return;}
+  if(n>62){hint.textContent=`${n} 天太多，最多 62 天`;hint.style.color='#c0392b';return;}
+  hint.textContent='送出中…';hint.style.color='#a86b00';
+  try{
+    const r=await fetch('/api/scan-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({start:s,end:e})});
+    if(r.ok){hint.innerHTML=`✅ 已送出 <b>${s} ~ ${e}（${n} 天）</b>！等你電腦(開著 Chrome)有空會自動抓，抓完回來這裡下拉就有。`;hint.style.color='#1e7a40';}
+    else{const t=await r.text();hint.textContent='送出失敗：'+t.slice(0,80);hint.style.color='#c0392b';}
+  }catch(err){hint.textContent='送出失敗：'+(err.message||err);hint.style.color='#c0392b';}
+}
+async function initReqForm(){
+  const rs=document.getElementById('reqStart'), re=document.getElementById('reqEnd');
+  if(rs&&!rs.value){const t=new Date(),w=new Date(t.getTime()+13*86400000);rs.value=_lociso(t);rs.min=_lociso(t);re.value=_lociso(w);re.min=_lociso(t);}
+  try{
+    const q=await fetch('/api/scan-request?t='+Date.now(),{cache:'no-store'});
+    if(q.ok){const req=await q.json();const h=document.getElementById('reqHint');
+      if(req.status==='pending'){h.innerHTML=`⏳ 目前有一筆需求處理中：<b>${req.start} ~ ${req.end}</b>（等電腦抓，抓完下拉就有）`;h.style.color='#a86b00';}
+      else if(req.status==='done'&&req.start){h.innerHTML=`✅ 上次需求 <b>${req.start} ~ ${req.end}</b> 已完成，下拉可選。`;h.style.color='#1e7a40';}
+    }
+  }catch(e){}
+}
 async function buildMLookup(){
   mlookupLoaded=true;
+  initReqForm();
   const sel=document.getElementById('mlookupDate');
   const notice=document.getElementById('mlookupNotice');
   let qDates=[];

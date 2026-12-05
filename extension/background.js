@@ -496,8 +496,34 @@ function setupRangeAlarm() {
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "bhDailyScan") runAutoBatch(); // 自動抓今天 + 推雲端
   if (a.name === "bhRangeScan") runRangeScan14(); // 自動抓 14 天日曆 + 推雲端
+  if (a.name === "bhScanReq") checkScanRequest(); // 手機送來的查詢需求，代勞抓
 });
-function setupAllAlarms() { setupDailyAlarm(); setupRangeAlarm(); }
+function setupAllAlarms() {
+  setupDailyAlarm();
+  setupRangeAlarm();
+  // 每 3 分鐘看一次「手機有沒有送查詢需求」
+  chrome.alarms.create("bhScanReq", { when: Date.now() + 20000, periodInMinutes: 3 });
+}
+
+// 手機在網頁送出的「想查區間」→ 電腦有空就代勞抓，抓完回報
+async function checkScanRequest() {
+  if (RUNNING) return;
+  let reqObj = null;
+  try {
+    const r = await fetch(`${CLOUDLIFT_BASE}/api/scan-request?t=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) return;
+    reqObj = await r.json();
+  } catch (e) { return; }
+  if (!reqObj || reqObj.status !== "pending" || !reqObj.start || !reqObj.end) return;
+  await runRangeScan(reqObj.start, reqObj.end); // 抓(會彈視窗、推雲端、存區間快照)
+  try {
+    await fetch(`${CLOUDLIFT_BASE}/api/scan-request/done`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ingest-secret": INGEST_SECRET },
+      body: JSON.stringify({ rangeKey: `${reqObj.start}_${reqObj.end}` }),
+    });
+  } catch (e) {}
+}
 
 // 開機補跑：半夜 03:00 沒開機而錯過時，Chrome 一開就補抓(延遲 90 秒避免拖慢開機)
 function daysBetweenISO(a, b) {
@@ -513,7 +539,7 @@ function maybeCatchUpRange() {
     if (overdue) setTimeout(() => { if (!RUNNING) runRangeScan14(); }, 90000);
   });
 }
-function onBrowserStart() { setupAllAlarms(); maybeCatchUpRange(); }
+function onBrowserStart() { setupAllAlarms(); maybeCatchUpRange(); setTimeout(() => { if (!RUNNING) checkScanRequest(); }, 120000); }
 chrome.runtime.onStartup.addListener(onBrowserStart);
 chrome.runtime.onInstalled.addListener(() => {
   console.log("beautyhotel-sync background ready");

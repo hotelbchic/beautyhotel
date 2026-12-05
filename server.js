@@ -83,6 +83,52 @@ app.post("/api/ingest", async (req, res) => {
   }
 });
 
+// ===== 手機/網頁送查詢需求 → 電腦擴充代勞 =====
+// 手機在網頁上送出想查的區間，存起來；桌面擴充會定時來拿、抓完回報。
+app.post("/api/scan-request", async (req, res) => {
+  const start = req.body && req.body.start, end = req.body && req.body.end;
+  const fmt = /^\d{4}-\d{2}-\d{2}$/;
+  if (!fmt.test(start || "") || !fmt.test(end || "")) return res.status(400).json({ error: "need start/end (YYYY-MM-DD)" });
+  const days = Math.round((new Date(end) - new Date(start)) / 86400000) + 1;
+  if (days < 1 || days > 62) return res.status(400).json({ error: "range 1-62 days" });
+  const rec = { start, end, status: "pending", requestedAt: new Date().toISOString() };
+  try {
+    await ensureTable();
+    await db().query(
+      "INSERT INTO files (path, content, updated_at) VALUES ('control/scan_request',$1::jsonb,now()) " +
+      "ON CONFLICT (path) DO UPDATE SET content=EXCLUDED.content, updated_at=now()",
+      [JSON.stringify(rec)]
+    );
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: String((e && e.message) || e) }); }
+});
+// 讀目前的查詢需求(擴充來拿 / 網頁顯示進度)
+app.get("/api/scan-request", async (req, res) => {
+  try {
+    await ensureTable();
+    const r = await db().query("SELECT content FROM files WHERE path='control/scan_request'");
+    res.set("Cache-Control", "no-store");
+    res.json(r.rows.length ? r.rows[0].content : { status: "none" });
+  } catch (e) { res.status(500).json({ error: String((e && e.message) || e) }); }
+});
+// 擴充抓完回報完成(需密鑰)
+app.post("/api/scan-request/done", async (req, res) => {
+  if (!INGEST_SECRET || req.get("x-ingest-secret") !== INGEST_SECRET) return res.status(401).json({ error: "unauthorized" });
+  try {
+    await ensureTable();
+    const r = await db().query("SELECT content FROM files WHERE path='control/scan_request'");
+    const rec = r.rows.length ? r.rows[0].content : {};
+    rec.status = "done"; rec.doneAt = new Date().toISOString();
+    if (req.body && req.body.rangeKey) rec.rangeKey = req.body.rangeKey;
+    await db().query(
+      "INSERT INTO files (path, content, updated_at) VALUES ('control/scan_request',$1::jsonb,now()) " +
+      "ON CONFLICT (path) DO UPDATE SET content=EXCLUDED.content, updated_at=now()",
+      [JSON.stringify(rec)]
+    );
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: String((e && e.message) || e) }); }
+});
+
 // 顯示網頁(只提供 index.html，不外露 server.js / 擴充原始碼)
 app.get("/", (req, res) => res.sendFile(path.join(__dirname, "index.html")));
 
