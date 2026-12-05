@@ -922,18 +922,26 @@ async function buildMLookup(){
       if(r.ok){const c=await r.json(); if(c&&c.days){const key=(c.lastUpdated?c.lastUpdated.slice(0,10):(c.rangeStart||'最新')); mlookupSnaps[key]=c;}}
     }catch(e){}
   }
-  const keys=Object.keys(mlookupSnaps).sort().reverse(); // 新的在前
+  // 依區間開始日排序，新的(晚的)在前
+  const keys=Object.keys(mlookupSnaps).sort((a,b)=>{
+    const ra=mlookupSnaps[a].rangeStart||a, rb=mlookupSnaps[b].rangeStart||b;
+    return ra<rb?1:ra>rb?-1:0;
+  });
   if(!keys.length){
-    notice.innerHTML='📭 還沒有日曆查詢紀錄。用擴充「📅 抓區間（更新日曆）」抓過一段日期後，這裡就會出現可調閱的查詢日。';
+    notice.innerHTML='📭 還沒有日曆查詢紀錄。用擴充「📅 抓日期區間」抓過一段日期後，這裡就會出現可調閱的區間。';
     sel.innerHTML='<option>—</option>';
     return;
   }
   sel.innerHTML='';
-  const wdName=['週日','週一','週二','週三','週四','週五','週六'];
-  keys.forEach(d=>{
-    const o=document.createElement('option'); o.value=d;
-    const dt=/^\d{4}-\d{2}-\d{2}$/.test(d)?new Date(d+'T00:00:00'):null;
-    o.textContent=dt?`${d}（${wdName[dt.getDay()]}）查詢`:`${d}`;
+  keys.forEach(k=>{
+    const snap=mlookupSnaps[k];
+    const o=document.createElement('option'); o.value=k;
+    if(snap.rangeStart&&snap.rangeEnd){
+      const n=snap.days?Object.keys(snap.days).length:0;
+      o.textContent=`${snap.rangeStart} ~ ${snap.rangeEnd}（${n} 天）`;
+    } else {
+      o.textContent=k;
+    }
     sel.appendChild(o);
   });
   renderMLookup();
@@ -975,8 +983,9 @@ function renderMLookup(){
   body+='</tbody>';
   table.innerHTML=head+body;
   const rs=snap.rangeStart||cols[0], re=snap.rangeEnd||cols[cols.length-1];
-  meta.innerHTML=`📆 查詢日 <strong>${qd}</strong>　｜　區間 <strong>${rs} ~ ${re}</strong>　｜　共 ${cols.length} 天 × ${hotels.length} 間（紅字＝該日中山最低，橘底＝週末）`;
-  notice.innerHTML=`✅ 這是 ${qd} 那次「📅 抓區間」抓到的整張 14 天日曆（每間取當天最低 OTA 價）。可從上方下拉切換其他查詢日。`;
+  const qInfo=snap.queryDate?`　｜　查詢日 ${snap.queryDate}`:'';
+  meta.innerHTML=`📆 區間 <strong>${rs} ~ ${re}</strong>${qInfo}　｜　共 ${cols.length} 天 × ${hotels.length} 間（紅字＝該日中山最低，橘底＝週末）`;
+  notice.innerHTML=`✅ 這是用「📅 抓日期區間」抓到的 ${rs} ~ ${re} 真實房價（每間取當天最低 OTA 價）。可從上方下拉切換其他區間。`;
 }
 
 // INIT

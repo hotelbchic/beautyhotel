@@ -12,7 +12,7 @@
         <span>⚡ 一鍵全抓 10 間 + 更新</span>
       </button>
       <div id="bh-range-panel" style="background:#1a1a2e;border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:10px 12px;margin-bottom:8px;color:#fff;font-size:12px;">
-        <div style="font-weight:700;margin-bottom:6px;">📅 抓日期區間 → 更新「14天日曆」（最多 14 天）</div>
+        <div style="font-weight:700;margin-bottom:6px;">📅 抓日期區間（自選，可查整個月，最多 62 天）</div>
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
           <input type="date" id="bh-range-start" style="flex:1;border-radius:6px;border:none;padding:4px;font-size:12px;">
           <span>→</span>
@@ -59,8 +59,9 @@
       const n = rangeDays();
       if (n === null) { rangeHint.textContent = "請選開始與結束日期"; rangeHint.style.color = "#ff9bb0"; return false; }
       if (n < 1) { rangeHint.textContent = "結束日不能早於開始日"; rangeHint.style.color = "#ff9bb0"; return false; }
-      if (n > 14) { rangeHint.textContent = `${n} 天太多，最多 14 天`; rangeHint.style.color = "#ff9bb0"; return false; }
-      rangeHint.textContent = `共 ${n} 天 × 10 間 ≈ ${n * 10} 次查詢，約 ${Math.ceil(n * 10 * 8 / 60)} 分鐘`;
+      if (n > 62) { rangeHint.textContent = `${n} 天太多，最多 62 天`; rangeHint.style.color = "#ff9bb0"; return false; }
+      const mins = Math.ceil(n * 10 * 8 / 60);
+      rangeHint.textContent = `共 ${n} 天 × 10 間 ≈ ${n * 10} 次查詢，約 ${mins} 分鐘${n > 20 ? "（較久，建議讓它慢慢跑）" : ""}`;
       rangeHint.style.color = "rgba(255,255,255,.55)";
       return true;
     }
