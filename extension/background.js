@@ -371,72 +371,72 @@ async function runRangeScan(startISO, endISO) {
     const cfg = r.bhConfig || {}; cfg.lastRangeRun = todayISO(); chrome.storage.local.set({ bhConfig: cfg });
   });
   const dateList = listDates(startISO, endISO);
-  const days = {};
+  const endISO2 = dateList[dateList.length - 1];
+  const histKey = `${startISO}_${endISO2}`;
+  const cfg = await getCfg();
+  // 續跑：先載入雲端已存的這個區間快照(上次中斷前抓到的)，接著抓
+  let days = {};
+  try { const cur = await ghGetSha(`data/calendar-history/${histKey}.json`, cfg); if (cur.json && cur.json.days) days = cur.json.days; } catch (e) {}
   const total = dateList.length * HOTELS.length;
   let done = 0, okCount = 0;
+
+  // 邊抓邊存：把目前進度推上雲梯(calendar-history 快照 + 索引)。中斷也不會白費。
+  async function pushSnapshot() {
+    const scanned = Object.keys(days).sort();
+    const rangeObj = { schemaVersion: 2, version: Date.now(), lastUpdated: new Date().toISOString(),
+      queryDate: todayISO(), rangeStart: scanned[0] || startISO, rangeEnd: scanned[scanned.length - 1] || endISO2, days };
+    await ghPut(`data/calendar-history/${histKey}.json`, rangeObj, `區間快照 ${histKey}`, cfg);
+    try {
+      const cidx = await ghGetSha("data/calendar-history/index.json", cfg);
+      const clist = Array.isArray(cidx.json) ? cidx.json : [];
+      if (!clist.includes(histKey)) { clist.push(histKey); clist.sort(); await ghPut("data/calendar-history/index.json", clist, `索引 ${histKey}`, cfg); }
+    } catch (e) {}
+  }
+
   let win;
   try {
     win = await openScanWindow();
     for (const iso of dateList) {
+      // 續跑：這天已經有抓到資料就跳過(不重抓)
+      if (days[iso] && Object.keys(days[iso]).length) { done += HOTELS.length; await progress(done, total, `略過已抓 ${iso.slice(5)}`, { ok: okCount }); continue; }
       const [Y, M, D] = iso.split("-").map(Number);
       const co = new Date(Y, M - 1, D + 1);
       const coISO = `${co.getFullYear()}-${String(co.getMonth() + 1).padStart(2, "0")}-${String(co.getDate()).padStart(2, "0")}`;
       const ts = buildTs({ y: Y, m: M, d: D }, { y: co.getFullYear(), m: co.getMonth() + 1, d: co.getDate() });
-      days[iso] = {};
+      const dayObj = {};
       for (const h of HOTELS) {
         done++;
         await progress(done, total, `${iso.slice(5)} · ${h.id}`, { ok: okCount });
         const d = await scrapeAgodaFirst(win.tabId, h, ts, iso, coISO);
         if (d && d.prices && Object.keys(d.prices).length) {
-          days[iso][h.id] = Math.min(...Object.values(d.prices).filter((x) => typeof x === "number"));
+          dayObj[h.id] = Math.min(...Object.values(d.prices).filter((x) => typeof x === "number"));
           okCount++;
         }
         await sleep(5000);
       }
+      days[iso] = dayObj;
+      try { await pushSnapshot(); } catch (e) {} // 每抓完一天就存一次
     }
-    await setStatus({ running: true, i: total, total, msg: "推送區間房價到雲梯…", ok: okCount });
-    let pushMsg;
+    // 全部跑完 → 併進 calendar.json(給 14 天日曆用)
+    const allDone = dateList.every((iso) => days[iso] && Object.keys(days[iso]).length);
     try {
-      const cfg = await getCfg();
-      {
-        // 合併：先讀雲端現有的 days，把這次的疊上去(不覆蓋掉之前抓的其他日期)
-        let mergedDays = {};
-        try {
-          const cur = await ghGetSha("data/calendar.json", cfg);
-          if (cur.json && cur.json.days) mergedDays = cur.json.days;
-        } catch (e) {}
-        Object.keys(days).forEach((d) => { mergedDays[d] = days[d]; }); // 新的覆蓋同一天、其餘保留
-        // 清掉今天以前的舊日期(過期沒意義、也避免無限長大)
-        const todayStr = todayISO();
-        Object.keys(mergedDays).forEach((d) => { if (d < todayStr) delete mergedDays[d]; });
-        const allDates = Object.keys(mergedDays).sort();
-        const obj = { schemaVersion: 2, version: Date.now(), lastUpdated: new Date().toISOString(),
-          rangeStart: allDates[0] || startISO, rangeEnd: allDates[allDates.length - 1] || dateList[dateList.length - 1], days: mergedDays };
-        await ghPut("data/calendar.json", obj, `data: 區間房價合併 ${startISO}~${dateList[dateList.length - 1]} (auto)`, cfg);
-        // 另存「這次查詢的整段區間」整張表(就是剛剛掃的那些天，不合併、不裁切)，
-        // 給比價表「📆 調閱多日歷史價格」回看。以「區間」命名，不同月份各自一筆、不互相覆蓋。
-        try {
-          const endISO = dateList[dateList.length - 1];
-          const scanned = Object.keys(days).sort();
-          const rangeObj = { schemaVersion: 2, version: Date.now(), lastUpdated: new Date().toISOString(),
-            queryDate: todayStr, rangeStart: scanned[0] || startISO, rangeEnd: scanned[scanned.length - 1] || endISO, days };
-          const histKey = `${startISO}_${endISO}`;
-          await ghPut(`data/calendar-history/${histKey}.json`, rangeObj, `data: 區間快照 ${histKey}`, cfg);
-          const cidx = await ghGetSha("data/calendar-history/index.json", cfg);
-          const clist = Array.isArray(cidx.json) ? cidx.json : [];
-          if (!clist.includes(histKey)) clist.push(histKey);
-          clist.sort();
-          await ghPut("data/calendar-history/index.json", clist, `data: 更新多日歷史索引 ${histKey}`, cfg, cidx.sha);
-        } catch (e) {}
-        // 注意：區間掃描只更新 14天日曆，不碰今日比價(今日比價的 3 OTA 由「一鍵全抓」負責，
-        // 避免區間的 Agoda 單價蓋掉今日的三家價)
-        pushMsg = "已推送(合併)，14天日曆更新(今日比價請用一鍵全抓)";
-      }
-    } catch (e) { pushMsg = `推送失敗：${(e && e.message) || e}`; }
+      let merged = {};
+      const cur = await ghGetSha("data/calendar.json", cfg);
+      if (cur.json && cur.json.days) merged = cur.json.days;
+      Object.keys(days).forEach((d) => { merged[d] = days[d]; });
+      const t = todayISO();
+      Object.keys(merged).forEach((d) => { if (d < t) delete merged[d]; });
+      const ad = Object.keys(merged).sort();
+      await ghPut("data/calendar.json", { schemaVersion: 2, version: Date.now(), lastUpdated: new Date().toISOString(),
+        rangeStart: ad[0] || startISO, rangeEnd: ad[ad.length - 1] || endISO2, days: merged }, `合併 ${histKey}`, cfg);
+    } catch (e) {}
     await setStatus({ running: false, done: true, i: total, total,
-      msg: `🎉 區間完成：${okCount}/${total} 點（${dateList.length} 天）。${pushMsg}`, ok: okCount });
+      msg: `🎉 區間完成：${histKey}（${dateList.length} 天，${okCount} 個有價）。手機到「調閱多日歷史價格」下拉可看。`, ok: okCount });
+    RUNNING = false; if (win) await closeWindow(win.winId);
+    return allDone;
   } catch (e) {
-    await setStatus({ running: false, done: true, error: true, msg: `❌ 中斷：${(e && e.message) || e}`, ts: Date.now() });
+    await setStatus({ running: false, done: true, error: true, msg: `❌ 中斷：${(e && e.message) || e}（已抓的有存，稍後會自動續跑）`, ts: Date.now() });
+    return false;
   } finally {
     RUNNING = false;
     if (win) await closeWindow(win.winId);
@@ -515,14 +515,17 @@ async function checkScanRequest() {
     reqObj = await r.json();
   } catch (e) { return; }
   if (!reqObj || reqObj.status !== "pending" || !reqObj.start || !reqObj.end) return;
-  await runRangeScan(reqObj.start, reqObj.end); // 抓(會彈視窗、推雲端、存區間快照)
-  try {
-    await fetch(`${CLOUDLIFT_BASE}/api/scan-request/done`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-ingest-secret": INGEST_SECRET },
-      body: JSON.stringify({ rangeKey: `${reqObj.start}_${reqObj.end}` }),
-    });
-  } catch (e) {}
+  const complete = await runRangeScan(reqObj.start, reqObj.end); // 抓(邊抓邊存、可續跑)
+  // 只有「整個區間都抓完」才回報完成；中斷的話保持 pending，下個 3 分鐘 alarm 會自動續跑
+  if (complete) {
+    try {
+      await fetch(`${CLOUDLIFT_BASE}/api/scan-request/done`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-ingest-secret": INGEST_SECRET },
+        body: JSON.stringify({ rangeKey: `${reqObj.start}_${reqObj.end}` }),
+      });
+    } catch (e) {}
+  }
 }
 
 // 開機補跑：半夜 03:00 沒開機而錯過時，Chrome 一開就補抓(延遲 90 秒避免拖慢開機)
